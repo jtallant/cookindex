@@ -75,6 +75,74 @@ class CompositeTest extends TestCase
         $this->assertLessThanOrEqual(100.0, $result['score']);
     }
 
+    public function testConvergenceRampsRatherThanSwitchingOnAtACount(): void
+    {
+        // Four indicators sitting just under the old 0.3 gate, then just over.
+        $below = $this->composite->compute($this->four(0.29));
+        $above = $this->composite->compute($this->four(0.31));
+
+        $this->assertLessThan(
+            0.01,
+            abs($above['convergenceMultiplier'] - $below['convergenceMultiplier']),
+            'Convergence multiplier stepped across the old activation gate'
+        );
+    }
+
+    public function testConvergenceMultiplierIsCapped(): void
+    {
+        $indicators = [];
+        for ($i = 0; $i < 12; $i++) {
+            $indicators[] = ['name' => "I{$i}", 'weight' => 1 / 12, 'result' => new IndicatorResult(1.0, '')];
+        }
+
+        $result = $this->composite->compute($indicators);
+        $this->assertLessThanOrEqual(1.15, $result['convergenceMultiplier']);
+    }
+
+    public function testNoSingleIndicatorCanMoveTheScoreMoreThanItsWeightAllows(): void
+    {
+        // The defect that made Labor Share worth 9 points on one bucket step:
+        // a change of d in one signal must move the score by at most
+        // weight * 100 * d, before the convergence multiplier.
+        $weights = [0.30, 0.15, 0.15, 0.10, 0.10, 0.10, 0.05, 0.05];
+
+        foreach ($weights as $index => $weight) {
+            $build = function (float $signal) use ($weights, $index): array {
+                $out = [];
+                foreach ($weights as $i => $w) {
+                    $out[] = [
+                        'name' => "I{$i}",
+                        'weight' => $w,
+                        'result' => new IndicatorResult($i === $index ? $signal : 0.0, ''),
+                    ];
+                }
+                return $out;
+            };
+
+            $delta = 0.05;
+            $low = $this->composite->compute($build(0.10));
+            $high = $this->composite->compute($build(0.10 + $delta));
+
+            $this->assertLessThanOrEqual(
+                $weight * 100 * $delta + 1e-9,
+                $high['score'] - $low['score'],
+                "Indicator $index moved the score more than its weight allows"
+            );
+        }
+    }
+
+    /**
+     * @return array<array{name: string, weight: float, result: IndicatorResult}>
+     */
+    private function four(float $signal): array
+    {
+        $indicators = [];
+        for ($i = 0; $i < 4; $i++) {
+            $indicators[] = ['name' => "I{$i}", 'weight' => 0.25, 'result' => new IndicatorResult($signal, '')];
+        }
+        return $indicators;
+    }
+
     public function testInterpretationRanges(): void
     {
         $low = $this->composite->compute([

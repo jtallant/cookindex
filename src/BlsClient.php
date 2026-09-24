@@ -11,6 +11,9 @@ class BlsClient
         $this->apiKey = $apiKey;
     }
 
+    /** The v2 API rejects any single request spanning more than 20 years. */
+    private const MAX_YEARS_PER_REQUEST = 20;
+
     /**
      * @param string[] $seriesIds
      * @return array<string, TimeSeries>
@@ -19,10 +22,43 @@ class BlsClient
     {
         $currentYear = (int) date('Y');
 
+        return $this->fetchRange($seriesIds, $currentYear - 2, $currentYear);
+    }
+
+    /**
+     * Fetch an arbitrary year range, splitting into as many requests as the
+     * API's 20-year limit requires and merging the results.
+     *
+     * @param string[] $seriesIds
+     * @return array<string, TimeSeries>
+     */
+    public function fetchRange(array $seriesIds, int $startYear, int $endYear): array
+    {
+        $merged = [];
+
+        for ($from = $startYear; $from <= $endYear; $from += self::MAX_YEARS_PER_REQUEST) {
+            $to = min($from + self::MAX_YEARS_PER_REQUEST - 1, $endYear);
+
+            foreach ($this->fetchChunk($seriesIds, $from, $to) as $id => $series) {
+                $merged[$id] = isset($merged[$id])
+                    ? new TimeSeries($merged[$id]->points() + $series->points())
+                    : $series;
+            }
+        }
+
+        return $merged;
+    }
+
+    /**
+     * @param string[] $seriesIds
+     * @return array<string, TimeSeries>
+     */
+    private function fetchChunk(array $seriesIds, int $startYear, int $endYear): array
+    {
         $payload = json_encode([
             'seriesid' => $seriesIds,
-            'startyear' => (string) ($currentYear - 2),
-            'endyear' => (string) $currentYear,
+            'startyear' => (string) $startYear,
+            'endyear' => (string) $endYear,
             'registrationkey' => $this->apiKey,
         ]);
 

@@ -10,17 +10,9 @@
 require __DIR__ . '/vendor/autoload.php';
 
 use DDI\BlsClient;
-use DDI\Composite;
 use DDI\Falsification;
 use DDI\FredClient;
-use DDI\Indicators\ConsumerSpending;
-use DDI\Indicators\FinancialContagion;
-use DDI\Indicators\GhostGdp;
-use DDI\Indicators\JobOpenings;
-use DDI\Indicators\LaborShare;
-use DDI\Indicators\M2Velocity;
-use DDI\Indicators\MedianWageLag;
-use DDI\Indicators\SectorEmployment;
+use DDI\Index;
 
 // Load API keys
 $envFile = __DIR__ . '/.env';
@@ -91,67 +83,24 @@ $blsData = $bls->fetch([
 echo "Data loaded.\n\n";
 
 // Compute indicators
-$laborShareResult = (new LaborShare)->compute($fredData['PRS85006173']);
+$index = new Index;
+$reading = $index->smoothed($fredData + $blsData);
+$composite = $reading['current'];
+$indicators = $composite['indicators'];
 
-$jobOpeningsResult = (new JobOpenings)->compute(
-    $blsData['JTS000000000000000JOL'],
-    [
-        $blsData['JTS540099000000000JOL'],
-        $blsData['JTS510099000000000JOL'],
-        $blsData['JTS520000000000000JOL'],
-    ]
-);
+$byName = [];
+foreach ($indicators as $ind) {
+    $byName[$ind['name']] = $ind['result'];
+}
 
-$sectorEmploymentResult = (new SectorEmployment)->compute(
-    $blsData['CES0000000001'],
-    [
-        $blsData['CES5000000001'],
-        $blsData['CES5500000001'],
-        $blsData['CES6000000001'],
-    ]
-);
-
-$m2vResult = (new M2Velocity)->compute($fredData['M2V']);
-
-$ghostGdpResult = (new GhostGdp)->compute(
-    $fredData['GDPC1'],
-    $fredData['W875RX1']
-);
-
-$consumerResult = (new ConsumerSpending)->compute(
-    $fredData['GDPC1'],
-    $fredData['DSPIC96'],
-    $fredData['PSAVERT'],
-    $fredData['UMCSENT'],
-    $fredData['UNRATE']
-);
-
-$contagionResult = (new FinancialContagion)->compute(
-    $fredData['DRSFRMACBS'],
-    $fredData['DRCCLACBS'],
-    $fredData['TDSP'],
-    $fredData['W270RE1A156NBEA'],
-    $fredData['UNRATE']
-);
-
-$medianWageResult = (new MedianWageLag)->compute(
-    $blsData['LES1252882800'],
-    $fredData['W875RX1']
-);
-
-// Composite score
-$indicators = [
-    ['name' => 'Labor Share',                 'weight' => 0.30, 'result' => $laborShareResult],
-    ['name' => 'Job Openings Divergence',     'weight' => 0.15, 'result' => $jobOpeningsResult],
-    ['name' => 'Financial Contagion',         'weight' => 0.15, 'result' => $contagionResult],
-    ['name' => 'Sector Employment Divergence','weight' => 0.10, 'result' => $sectorEmploymentResult],
-    ['name' => 'M2 Velocity',                'weight' => 0.10, 'result' => $m2vResult],
-    ['name' => 'Ghost GDP (Income Wedge)',    'weight' => 0.10, 'result' => $ghostGdpResult],
-    ['name' => 'Consumer Spending Divergence','weight' => 0.05, 'result' => $consumerResult],
-    ['name' => 'Median Wage Lag',             'weight' => 0.05, 'result' => $medianWageResult],
-];
-
-$composite = (new Composite)->compute($indicators);
+$laborShareResult = $byName['Labor Share'];
+$jobOpeningsResult = $byName['Job Openings Divergence'];
+$contagionResult = $byName['Financial Contagion'];
+$sectorEmploymentResult = $byName['Sector Employment Divergence'];
+$m2vResult = $byName['M2 Velocity'];
+$ghostGdpResult = $byName['Ghost GDP (Income Wedge)'];
+$consumerResult = $byName['Consumer Spending Divergence'];
+$medianWageResult = $byName['Median Wage Lag'];
 
 // Falsification
 $falsification = (new Falsification)->compute(
@@ -171,7 +120,12 @@ $falsifiedCount = count(array_filter($falsification, fn($f) => $f['met']));
 echo "╔══════════════════════════════════════════════════╗\n";
 echo sprintf("║  DDI SCORE:  %-5.1f / 100                         ║\n", $composite['score']);
 echo sprintf("║  %s%s║\n", $composite['interpretation'], str_repeat(' ', max(0, 48 - strlen($composite['interpretation']))));
-echo "╚══════════════════════════════════════════════════╝\n\n";
+echo "╚══════════════════════════════════════════════════╝\n";
+echo sprintf("  %d-quarter average: %.1f  (raw quarterly readings: %s)\n\n",
+    Index::SMOOTHING_QUARTERS,
+    $reading['score'],
+    implode(', ', array_map(fn(array $r) => sprintf('%.1f', $r['score']), $reading['raw']))
+);
 
 echo "INDICATORS\n";
 echo "──────────────────────────────────────────────────────────────────────\n";
@@ -195,10 +149,11 @@ echo "\n";
 echo "CONVERGENCE\n";
 echo "──────────────────────────────────────────────────\n";
 echo sprintf("  Active indicators (signal >= 0.3): %d of %d\n", $composite['activeCount'], count($indicators));
+echo sprintf("  Weighted breadth: %.2f (partial credit between 0.2 and 0.4)\n", $composite['breadth']);
 echo sprintf("  Convergence bonus: %s\n",
     $composite['convergenceMultiplier'] > 1.0
-        ? sprintf('ACTIVE — %.2fx multiplier applied', $composite['convergenceMultiplier'])
-        : 'Inactive — need 4+ indicators above 0.3');
+        ? sprintf('%.3fx multiplier applied', $composite['convergenceMultiplier'])
+        : 'Inactive — breadth below 3.0');
 
 // Stage 3 convergence gate
 $m2vLatest = $fredData['M2V']->latest();

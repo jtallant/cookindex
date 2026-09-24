@@ -4,6 +4,7 @@ namespace DDI\Tests\Indicators;
 
 use DDI\Indicators\M2Velocity;
 use DDI\TimeSeries;
+use DDI\Tests\Support\Series;
 use PHPUnit\Framework\TestCase;
 
 class M2VelocityTest extends TestCase
@@ -15,70 +16,48 @@ class M2VelocityTest extends TestCase
         $this->indicator = new M2Velocity;
     }
 
-    public function testNoSignalWhenVelocityRising(): void
+    private function withYoyChange(float $change): TimeSeries
     {
-        $series = new TimeSeries([
-            '2023-07-01' => 1.40,
-            '2024-07-01' => 1.45,
-        ]);
-
-        $result = $this->indicator->compute($series);
-        $this->assertEquals(0.0, $result->signal);
+        // Single-point YoY on quarterly data: four steps to a year.
+        return Series::drifting(1.45, $change / 4, 12);
     }
 
-    public function testNoSignalWhenDecliningAtHistoricalRate(): void
+    public function testNoSignalWhenVelocityRises(): void
     {
-        // Historical rate is -0.03. Declining at -0.02 (slower) = no signal.
-        $series = new TimeSeries([
-            '2023-07-01' => 1.40,
-            '2024-07-01' => 1.38,
-        ]);
-
-        $result = $this->indicator->compute($series);
-        $this->assertEquals(0.0, $result->signal);
+        $this->assertEquals(0.0, $this->indicator->compute($this->withYoyChange(0.05))->signal);
     }
 
-    public function testWeakSignalWhenDecliningFasterThanBaseline(): void
+    public function testNoSignalWhenDriftingAtTheHistoricalNorm(): void
     {
-        // Change: -0.05, historical: -0.03, acceleration: -0.02 => signal 0.2
-        $series = new TimeSeries([
-            '2023-07-01' => 1.40,
-            '2024-07-01' => 1.35,
-        ]);
-
-        $result = $this->indicator->compute($series);
-        $this->assertEquals(0.2, $result->signal);
+        $this->assertEqualsWithDelta(0.0, $this->indicator->compute($this->withYoyChange(-0.02))->signal, 0.05);
     }
 
-    public function testStrongSignalWithLargeDrop(): void
+    public function testPartialSignalWhenCirculationSlowsFasterThanNormal(): void
     {
-        // Change: -0.13, historical: -0.03, acceleration: -0.10 => signal 0.7
-        $series = new TimeSeries([
-            '2023-07-01' => 1.40,
-            '2024-07-01' => 1.27,
-        ]);
-
-        $result = $this->indicator->compute($series);
-        $this->assertEquals(0.7, $result->signal);
+        $signal = $this->indicator->compute($this->withYoyChange(-0.06))->signal;
+        $this->assertGreaterThan(0.1, $signal);
+        $this->assertLessThan(0.9, $signal);
     }
 
-    public function testCriticalSignalWithSevereCollapse(): void
+    public function testSaturatesOnlyOnACollapse(): void
     {
-        // Change: -0.20, historical: -0.03, acceleration: -0.17 => signal 1.0
-        $series = new TimeSeries([
-            '2023-07-01' => 1.40,
-            '2024-07-01' => 1.20,
-        ]);
+        // Worse than 99% of quarters since 1959 — the 2020 shock territory.
+        $this->assertEquals(1.0, $this->indicator->compute($this->withYoyChange(-0.30))->signal);
+    }
 
-        $result = $this->indicator->compute($series);
-        $this->assertEquals(1.0, $result->signal);
+    public function testSignalRisesMonotonicallyAsVelocityFalls(): void
+    {
+        $previous = -1.0;
+        for ($change = 0.1; $change >= -0.35; $change -= 0.005) {
+            $signal = $this->indicator->compute($this->withYoyChange($change))->signal;
+            $this->assertGreaterThanOrEqual($previous, $signal, "Signal fell at YoY change $change");
+            $previous = $signal;
+        }
     }
 
     public function testReturnsNAWithInsufficientData(): void
     {
-        $series = new TimeSeries(['2024-07-01' => 1.40]);
-
-        $result = $this->indicator->compute($series);
+        $result = $this->indicator->compute(new TimeSeries(['2024-07-01' => 1.4]));
         $this->assertEquals(0.0, $result->signal);
         $this->assertEquals('N/A', $result->detail);
     }

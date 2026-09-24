@@ -12,6 +12,10 @@ The DDI score is a 0–100 composite that answers one question: **how much evide
 
 The index is not a prediction. It's a dashboard reading — like a check engine light, not a fortune teller.
 
+These bands are not decorative. As of the Q3 2026 calibration, each indicator's signal is anchored to its own history so that the composite's backtested distribution matches the labels above: over 2001–2026 the median quarter reads about 16, the 75th percentile about 28, and the 90th about 42. See `docs/signal-calibration.md`.
+
+**Known limitation:** backtesting puts the index at 37–47 through 2021–2023, when labor share fell and the income wedge widened for post-COVID inflation reasons rather than AI ones. The index measures the *pattern* the paper describes; it cannot identify the cause.
+
 ---
 
 ## The Feedback Loop

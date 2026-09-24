@@ -45,7 +45,9 @@ DDI produces a **0–100 composite score:**
 | 60–80 | Strong signal. Pattern consistent with the paper's predictions. |
 | 80–100 | Crisis-level. Displacement spiral appears to be activating. |
 
-A **convergence bonus** (up to 1.15x) applies when 4+ indicators fire simultaneously, reflecting the paper's argument that the feedback loop becomes self-sustaining only when multiple channels activate at once.
+A **convergence bonus** (up to 1.15x) applies as several indicators fire simultaneously, reflecting the paper's argument that the feedback loop becomes self-sustaining only when multiple channels activate at once. Indicators earn partial credit as they strengthen rather than switching on at a threshold.
+
+Each indicator's signal is calibrated against that indicator's own history rather than hand-picked thresholds: zero at the level it has exceeded 30% of the time, 1.0 at the level it has reached about 1% of the time, interpolated smoothly between. See [docs/signal-calibration.md](docs/signal-calibration.md).
 
 ## Falsification
 
@@ -88,17 +90,35 @@ The homepage (`index.html`) is a static file. To update it with fresh data:
 
 1. Run `php ddi.php` to pull the latest data from FRED and BLS
 2. Provide the output to an AI assistant with the prompt: "Update `index.html` with this data. Replace the score, indicator signals, indicator detail lines, falsification results, AI-exposure detail, and workforce composition with the new values. Do not change the explanatory text or page structure."
+3. Snapshot the outgoing reading into `docs/history/` before overwriting it.
+
+## Recalibrating
+
+Signal breakpoints are hardcoded in each indicator so a normal run costs no extra API calls. Regenerate them annually, or when a source series is re-benchmarked:
+
+```bash
+php bin/calibrate.php            # print the tables, change nothing
+php bin/calibrate.php --write    # rewrite the CALIBRATION consts in src/Indicators/
+php bin/backtest.php --from=2001 # check the composite's distribution afterwards
+```
+
+`bin/calibrate.php` caches fetched history in `.calibration-cache.json` (gitignored) because BLS enforces a daily request quota; pass `--refresh` to refetch.
 
 ## Project Structure
 
 ```
 ├── index.html                       # Static homepage
 ├── ddi.php                          # Composite index — fetches data, computes score
+├── bin/
+│   ├── calibrate.php                # Regenerates signal breakpoints from history
+│   └── backtest.php                 # Replays the composite through history
 ├── src/
 │   ├── TimeSeries.php               # Value object for time series data
 │   ├── IndicatorResult.php          # Value object for indicator output
 │   ├── FredClient.php               # FRED API client
 │   ├── BlsClient.php                # BLS API client
+│   ├── Index.php                    # Wires series to indicators (live + backtest)
+│   ├── SignalCurve.php              # Metric → signal interpolation
 │   ├── Composite.php                # Weighted score + convergence
 │   ├── Falsification.php            # Falsification condition checks
 │   └── Indicators/
@@ -115,6 +135,9 @@ The homepage (`index.html`) is a static file. To update it with fresh data:
 │   ├── indicators.md               # Detailed rationale for each indicator
 │   ├── data-sources.md             # All FRED/BLS series and fetch strategies
 │   ├── index-methodology.md        # Weighting, normalization, convergence
+│   ├── signal-calibration.md       # How raw metrics become 0-1 signals
+│   ├── yoy-smoothing.md            # Why trailing windows, not single points
+│   ├── history/                    # Snapshot of each published reading
 │   └── paper.html                  # Source paper (local copy)
 ├── composer.json
 ├── phpunit.xml

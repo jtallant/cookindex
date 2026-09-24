@@ -23,96 +23,95 @@ class FinancialContagionTest extends TestCase
         ]);
     }
 
-    public function testNoSignalWhenDelinquencyLowAndDebtServiceLow(): void
+    /**
+     * @param array{mortgage?: array{float, float}, cc?: array{float, float}, debt?: array{float, float}, comp?: array{float, float}, unemployment?: float} $over
+     */
+    private function compute(array $over = []): float
     {
-        $mortgage = $this->makeSeries(1.5, 1.5);      // below 2.0
-        $cc = $this->makeSeries(2.0, 2.0);
-        $debtService = $this->makeSeries(9.0, 9.5);   // below 10.0
-        $comp = $this->makeSeries(60.0, 60.0);
-        $unemployment = $this->makeSeries(6.0, 6.0);   // × 1.0
+        $mortgage = $over['mortgage'] ?? [1.5, 1.5];
+        $cc = $over['cc'] ?? [2.0, 2.0];
+        $debt = $over['debt'] ?? [9.0, 9.0];
+        $comp = $over['comp'] ?? [60.0, 60.0];
+        $unemployment = $over['unemployment'] ?? 6.0;
 
-        $result = $this->indicator->compute($mortgage, $cc, $debtService, $comp, $unemployment);
-        $this->assertEquals(0.0, $result->signal);
+        return $this->indicator->compute(
+            $this->makeSeries(...$mortgage),
+            $this->makeSeries(...$cc),
+            $this->makeSeries(...$debt),
+            $this->makeSeries(...$comp),
+            $this->makeSeries($unemployment, $unemployment),
+        )->signal;
+    }
+
+    public function testNoSignalWhenDelinquencyAndDebtServiceAreBelowHistoricalNorms(): void
+    {
+        $this->assertEquals(0.0, $this->compute());
     }
 
     public function testMortgageDelinquencyDrivesSignal(): void
     {
-        $mortgage = $this->makeSeries(2.5, 3.0);      // 3.0 => mortgageSignal 0.2
-        $cc = $this->makeSeries(2.0, 2.0);             // no cc boost
-        $debtService = $this->makeSeries(9.0, 9.5);   // below 10.0 => 0.0
-        $comp = $this->makeSeries(60.0, 60.0);
-        $unemployment = $this->makeSeries(6.0, 6.0);   // × 1.0
-
-        // raw = (0.2 * 0.5) + (0.0 * 0.5) = 0.1, × 1.0 = 0.1
-        $result = $this->indicator->compute($mortgage, $cc, $debtService, $comp, $unemployment);
-        $this->assertEqualsWithDelta(0.1, $result->signal, 0.01);
+        // Above the p70 level of everything since 1991.
+        $this->assertGreaterThan(0.0, $this->compute(['mortgage' => [3.0, 4.0]]));
     }
 
     public function testDebtServiceDrivesSignal(): void
     {
-        $mortgage = $this->makeSeries(1.5, 1.5);      // below 2.0 => 0.0
-        $cc = $this->makeSeries(2.0, 2.0);
-        $debtService = $this->makeSeries(11.0, 11.5);  // 11.5 => 0.4 (falls in <= 12.0 bucket)
-        $comp = $this->makeSeries(60.0, 60.0);
-        $unemployment = $this->makeSeries(6.0, 6.0);   // × 1.0
-
-        // raw = (0.0 * 0.5) + (0.4 * 0.5) = 0.2, × 1.0 = 0.2
-        $result = $this->indicator->compute($mortgage, $cc, $debtService, $comp, $unemployment);
-        $this->assertEqualsWithDelta(0.2, $result->signal, 0.01);
+        $this->assertGreaterThan(0.0, $this->compute(['debt' => [13.0, 14.0]]));
     }
 
     public function testLowUnemploymentAmplifies(): void
     {
-        $mortgage = $this->makeSeries(3.0, 3.5);      // 3.5 => 0.5
-        $cc = $this->makeSeries(2.0, 2.0);
-        $debtService = $this->makeSeries(9.0, 9.5);   // below 10.0 => 0.0
-        $comp = $this->makeSeries(60.0, 60.0);
-        $unemployment = $this->makeSeries(3.5, 3.5);   // < 4.0 => × 1.5
+        $atFullEmployment = $this->compute(['mortgage' => [3.0, 4.0], 'unemployment' => 3.8]);
+        $atNormal = $this->compute(['mortgage' => [3.0, 4.0], 'unemployment' => 6.0]);
 
-        // raw = (0.5 * 0.5) + (0.0 * 0.5) = 0.25, × 1.5 = 0.375
-        $result = $this->indicator->compute($mortgage, $cc, $debtService, $comp, $unemployment);
-        $this->assertEqualsWithDelta(0.375, $result->signal, 0.01);
+        $this->assertGreaterThan($atNormal, $atFullEmployment);
     }
 
     public function testHighUnemploymentDampens(): void
     {
-        $mortgage = $this->makeSeries(3.0, 3.5);      // 3.5 => 0.5
-        $cc = $this->makeSeries(2.0, 2.0);
-        $debtService = $this->makeSeries(9.0, 9.5);
-        $comp = $this->makeSeries(60.0, 60.0);
-        $unemployment = $this->makeSeries(7.0, 7.0);   // > 6.0 => × 0.7
+        $inRecession = $this->compute(['mortgage' => [3.0, 4.0], 'unemployment' => 8.5]);
+        $atNormal = $this->compute(['mortgage' => [3.0, 4.0], 'unemployment' => 6.0]);
 
-        // raw = 0.25, × 0.7 = 0.175
-        $result = $this->indicator->compute($mortgage, $cc, $debtService, $comp, $unemployment);
-        $this->assertEqualsWithDelta(0.175, $result->signal, 0.01);
+        $this->assertLessThan($atNormal, $inRecession);
     }
 
-    public function testCreditCardBoostApplies(): void
+    public function testUnemploymentMultiplierRampsRatherThanStepping(): void
     {
-        $mortgage = $this->makeSeries(2.5, 3.0);      // 3.0 => 0.2
-        $cc = $this->makeSeries(2.0, 3.0);             // cc change +1.0
-        // mortgage change: +0.5 — cc rising faster => 1.2x boost
-        $debtService = $this->makeSeries(9.0, 9.5);
-        $comp = $this->makeSeries(60.0, 60.0);
-        $unemployment = $this->makeSeries(6.0, 6.0);   // × 1.0
+        // Crossing the old 5.0 / 6.0 step boundaries must not jump the signal.
+        foreach ([5.0, 6.0] as $boundary) {
+            $below = $this->compute(['mortgage' => [3.0, 4.0], 'unemployment' => $boundary - 0.01]);
+            $above = $this->compute(['mortgage' => [3.0, 4.0], 'unemployment' => $boundary + 0.01]);
 
-        // mortgageSignal 0.2 × ccBoost 1.2 = 0.24
-        // raw = (0.24 * 0.5) + (0.0 * 0.5) = 0.12
-        $result = $this->indicator->compute($mortgage, $cc, $debtService, $comp, $unemployment);
-        $this->assertEqualsWithDelta(0.12, $result->signal, 0.01);
+            $this->assertLessThan(0.01, abs($above - $below), "Stepped at unemployment $boundary");
+        }
     }
 
-    public function testDebtCompBoostWhenDebtRisesAndCompFalls(): void
+    public function testCreditCardsLeadingMortgagesAmplifies(): void
     {
-        $mortgage = $this->makeSeries(1.5, 1.5);      // below 2.0 => 0.0
-        $cc = $this->makeSeries(2.0, 2.0);
-        $debtService = $this->makeSeries(10.5, 11.5);  // rising, 11.5 => 0.4 (falls in <= 12.0 bucket)
-        $comp = $this->makeSeries(62.0, 60.0);          // falling
-        $unemployment = $this->makeSeries(6.0, 6.0);   // × 1.0
+        $leading = $this->compute(['mortgage' => [3.0, 4.0], 'cc' => [2.0, 4.0]]);
+        $flat = $this->compute(['mortgage' => [3.0, 4.0], 'cc' => [2.0, 2.0]]);
 
-        // debtService 0.4 × 1.5 boost = 0.6
-        // raw = (0.0 * 0.5) + (0.6 * 0.5) = 0.3
-        $result = $this->indicator->compute($mortgage, $cc, $debtService, $comp, $unemployment);
-        $this->assertEqualsWithDelta(0.3, $result->signal, 0.01);
+        $this->assertGreaterThan($flat, $leading);
+    }
+
+    public function testDebtRisingWhileCompensationFallsAmplifies(): void
+    {
+        $mismatch = $this->compute(['debt' => [13.0, 14.0], 'comp' => [60.0, 59.0]]);
+        $steady = $this->compute(['debt' => [13.0, 14.0], 'comp' => [60.0, 60.0]]);
+
+        $this->assertGreaterThan($steady, $mismatch);
+    }
+
+    public function testSignalNeverExceedsOne(): void
+    {
+        $extreme = $this->compute([
+            'mortgage' => [9.0, 12.0],
+            'cc' => [2.0, 6.0],
+            'debt' => [15.0, 16.0],
+            'comp' => [60.0, 55.0],
+            'unemployment' => 3.5,
+        ]);
+
+        $this->assertLessThanOrEqual(1.0, $extreme);
     }
 }

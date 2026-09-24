@@ -150,6 +150,99 @@ class TimeSeries
         return (($recent - $prior) / $prior) * 100;
     }
 
+    /**
+     * Sum several series into one, keyed on the dates they share.
+     *
+     * Used to treat a group of sector series (the AI-exposed set) as a single
+     * series so it can be smoothed as a whole rather than point by point.
+     */
+    public static function sum(TimeSeries ...$series): self
+    {
+        if (count($series) === 0) return new self([]);
+
+        $first = array_shift($series);
+        $totals = $first->points();
+
+        foreach ($series as $s) {
+            $points = $s->points();
+            foreach ($totals as $date => $value) {
+                if (!isset($points[$date])) {
+                    unset($totals[$date]);
+                    continue;
+                }
+                $totals[$date] = $value + $points[$date];
+            }
+        }
+
+        return new self($totals);
+    }
+
+    /**
+     * The trailing $n observations, and the $n observations ending one year
+     * earlier. Unlike smoothedYoyDelta/Percent — which compare a window to the
+     * window immediately before it — this anchors the prior window a year back,
+     * so it stays a year-over-year comparison for any window size.
+     *
+     * @return array{recent: float, prior: float}|null
+     */
+    private function alignedWindows(int $n, int $lagMonths, int $toleranceDays): ?array
+    {
+        if ($n < 1) return null;
+
+        $dates = array_keys($this->points);
+        $values = array_values($this->points);
+        $latestIdx = count($dates) - 1;
+
+        if ($latestIdx < $n - 1) return null;
+
+        $targetTime = strtotime($dates[$latestIdx] . ' -' . $lagMonths . ' months');
+
+        $priorIdx = null;
+        $bestDiff = PHP_INT_MAX;
+        for ($i = 0; $i < $latestIdx; $i++) {
+            $diff = abs(strtotime($dates[$i]) - $targetTime);
+            if ($diff < $bestDiff) {
+                $bestDiff = $diff;
+                $priorIdx = $i;
+            }
+        }
+
+        if ($priorIdx === null) return null;
+        if ($bestDiff >= $toleranceDays * 86400) return null;
+        if ($priorIdx - $n + 1 < 0) return null;
+
+        $recent = array_slice($values, $latestIdx - $n + 1, $n);
+        $prior = array_slice($values, $priorIdx - $n + 1, $n);
+
+        return [
+            'recent' => array_sum($recent) / $n,
+            'prior' => array_sum($prior) / $n,
+        ];
+    }
+
+    /**
+     * Year-over-year percent change between trailing $n-observation averages.
+     */
+    public function smoothedYoyPercentAligned(int $n, int $lagMonths = 12, int $toleranceDays = 45): ?float
+    {
+        $w = $this->alignedWindows($n, $lagMonths, $toleranceDays);
+        if ($w === null || $w['prior'] == 0.0) return null;
+
+        return (($w['recent'] - $w['prior']) / $w['prior']) * 100;
+    }
+
+    /**
+     * Year-over-year change between trailing $n-observation averages, in the
+     * series' own units.
+     */
+    public function smoothedYoyDeltaAligned(int $n, int $lagMonths = 12, int $toleranceDays = 45): ?float
+    {
+        $w = $this->alignedWindows($n, $lagMonths, $toleranceDays);
+        if ($w === null) return null;
+
+        return $w['recent'] - $w['prior'];
+    }
+
     public function findClosest(string $targetDate): ?float
     {
         if (isset($this->points[$targetDate])) {
@@ -169,6 +262,24 @@ class TimeSeries
         }
 
         return ($best !== null && $bestDiff < 90 * 86400) ? $best : null;
+    }
+
+    /**
+     * The series truncated to observations on or before $date.
+     *
+     * Lets the calibrator replay what an indicator would have read at each
+     * point in history.
+     */
+    public function upTo(string $date): self
+    {
+        $cutoff = strtotime($date);
+        $points = [];
+        foreach ($this->points as $d => $value) {
+            if (strtotime($d) <= $cutoff) {
+                $points[$d] = $value;
+            }
+        }
+        return new self($points);
     }
 
     public function hasData(): bool

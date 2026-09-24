@@ -3,3 +3,4 @@
 .claude/
 CLAUDE.md
 composer.lock
+.calibration-cache.json

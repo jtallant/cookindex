@@ -4,6 +4,7 @@ namespace DDI\Tests\Indicators;
 
 use DDI\Indicators\SectorEmployment;
 use DDI\TimeSeries;
+use DDI\Tests\Support\Series;
 use PHPUnit\Framework\TestCase;
 
 class SectorEmploymentTest extends TestCase
@@ -15,43 +16,51 @@ class SectorEmploymentTest extends TestCase
         $this->indicator = new SectorEmployment;
     }
 
-    public function testNoSignalWhenExposedGrowsFasterThanControl(): void
+    private function compute(float $controlGrowth, float $exposedGrowth): float
     {
-        $control = new TimeSeries([
-            '2023-07-01' => 10000.0,
-            '2024-07-01' => 10100.0, // +1%
-        ]);
-        $exposed = [new TimeSeries([
-            '2023-07-01' => 5000.0,
-            '2024-07-01' => 5150.0, // +3%
-        ])];
-
-        $result = $this->indicator->compute($control, $exposed);
-        $this->assertEquals(0.0, $result->signal);
+        return $this->indicator->compute(
+            Series::growing(150000.0, $controlGrowth, 30, 'monthly'),
+            [Series::growing(30000.0, $exposedGrowth, 30, 'monthly')],
+        )->signal;
     }
 
-    public function testSignalWhenExposedShrinks(): void
+    /**
+     * AI-exposed sectors have historically grown faster than the economy as a
+     * whole, so the median gap is negative. Merely matching the control is
+     * already unusual.
+     */
+    public function testNoSignalWhenExposedSectorsOutgrowTheEconomyAsUsual(): void
     {
-        $control = new TimeSeries([
-            '2023-07-01' => 10000.0,
-            '2024-07-01' => 10200.0, // +2%
-        ]);
-        $exposed = [new TimeSeries([
-            '2023-07-01' => 5000.0,
-            '2024-07-01' => 4900.0, // -2%
-        ])];
+        $this->assertEquals(0.0, $this->compute(1.0, 2.0));
+    }
 
-        // Gap: 2% - (-2%) = 4.0 pp => signal 0.5
-        $result = $this->indicator->compute($control, $exposed);
-        $this->assertEqualsWithDelta(0.5, $result->signal, 0.01);
+    public function testPartialSignalWhenExposedSectorsFallBehind(): void
+    {
+        $signal = $this->compute(0.5, 0.0);
+        $this->assertGreaterThan(0.0, $signal);
+        $this->assertLessThan(1.0, $signal);
+    }
+
+    public function testSaturatesWhenExposedSectorsShrinkSharply(): void
+    {
+        $this->assertEquals(1.0, $this->compute(1.0, -3.0));
+    }
+
+    public function testSignalRisesMonotonicallyAsExposedSectorsWeaken(): void
+    {
+        $previous = -1.0;
+        for ($exposed = 3.0; $exposed >= -4.0; $exposed -= 0.1) {
+            $signal = $this->compute(1.0, $exposed);
+            $this->assertGreaterThanOrEqual($previous, $signal, "Signal fell at exposed growth $exposed");
+            $previous = $signal;
+        }
     }
 
     public function testReturnsNAWithInsufficientData(): void
     {
-        $control = new TimeSeries(['2024-07-01' => 10000.0]);
-        $exposed = [new TimeSeries(['2024-07-01' => 5000.0])];
+        $short = new TimeSeries(['2024-07-01' => 150000.0]);
+        $result = $this->indicator->compute($short, [$short]);
 
-        $result = $this->indicator->compute($control, $exposed);
         $this->assertEquals(0.0, $result->signal);
         $this->assertEquals('N/A', $result->detail);
     }

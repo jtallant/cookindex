@@ -4,6 +4,7 @@ namespace DDI\Tests\Indicators;
 
 use DDI\Indicators\JobOpenings;
 use DDI\TimeSeries;
+use DDI\Tests\Support\Series;
 use PHPUnit\Framework\TestCase;
 
 class JobOpeningsTest extends TestCase
@@ -15,79 +16,68 @@ class JobOpeningsTest extends TestCase
         $this->indicator = new JobOpenings;
     }
 
+    private function compute(float $controlGrowth, float $exposedGrowth): float
+    {
+        return $this->indicator->compute(
+            Series::growing(1000.0, $controlGrowth, 30, 'monthly'),
+            [Series::growing(500.0, $exposedGrowth, 30, 'monthly')],
+        )->signal;
+    }
+
     public function testNoSignalWhenExposedOutpacesControl(): void
     {
-        $control = new TimeSeries([
-            '2023-07-01' => 1000.0,
-            '2024-07-01' => 1020.0, // +2%
-        ]);
-        $exposed = [new TimeSeries([
-            '2023-07-01' => 500.0,
-            '2024-07-01' => 525.0, // +5%
-        ])];
-
-        $result = $this->indicator->compute($control, $exposed);
-        $this->assertEquals(0.0, $result->signal);
+        $this->assertEquals(0.0, $this->compute(2.0, 5.0));
     }
 
-    public function testSmallSignalWhenControlLeadsSlightly(): void
+    public function testNoSignalWhenBothFallTogether(): void
     {
-        $control = new TimeSeries([
-            '2023-07-01' => 1000.0,
-            '2024-07-01' => 1020.0, // +2%
-        ]);
-        $exposed = [new TimeSeries([
-            '2023-07-01' => 500.0,
-            '2024-07-01' => 505.0, // +1%
-        ])];
-
-        // Gap: 2% - 1% = 1.0 pp => signal 0.1
-        $result = $this->indicator->compute($control, $exposed);
-        $this->assertEquals(0.1, $result->signal);
+        // A broad slowdown is not a displacement signal.
+        $this->assertEquals(0.0, $this->compute(-4.0, -4.0));
     }
 
-    public function testModerateSignalWithLargerGap(): void
+    public function testPartialSignalWhenExposedSectorsLag(): void
     {
-        $control = new TimeSeries([
-            '2023-07-01' => 1000.0,
-            '2024-07-01' => 1050.0, // +5%
-        ]);
-        $exposed = [new TimeSeries([
-            '2023-07-01' => 500.0,
-            '2024-07-01' => 500.0, // 0%
-        ])];
-
-        // Gap: 5% - 0% = 5.0 pp => signal 0.5
-        $result = $this->indicator->compute($control, $exposed);
-        $this->assertEquals(0.5, $result->signal);
+        $signal = $this->compute(2.0, -3.0);
+        $this->assertGreaterThan(0.0, $signal);
+        $this->assertLessThan(1.0, $signal);
     }
 
-    public function testAggregatesMultipleExposedSeries(): void
+    public function testSaturatesWhenTheGapIsExtreme(): void
     {
-        $control = new TimeSeries([
-            '2023-07-01' => 1000.0,
-            '2024-07-01' => 1050.0, // +5%
-        ]);
-        $exposedA = new TimeSeries([
-            '2023-07-01' => 300.0,
-            '2024-07-01' => 300.0, // 0%
-        ]);
-        $exposedB = new TimeSeries([
-            '2023-07-01' => 200.0,
-            '2024-07-01' => 200.0, // 0%
-        ]);
+        $this->assertEquals(1.0, $this->compute(5.0, -20.0));
+    }
 
-        // Combined exposed: 500 -> 500, 0% YoY. Gap: 5pp => signal 0.5
-        $result = $this->indicator->compute($control, [$exposedA, $exposedB]);
-        $this->assertEquals(0.5, $result->signal);
+    public function testSumsSeveralExposedSectorsBeforeComparing(): void
+    {
+        $control = Series::growing(1000.0, 2.0, 30, 'monthly');
+        $combined = $this->indicator->compute($control, [
+            Series::growing(300.0, -5.0, 30, 'monthly'),
+            Series::growing(200.0, -5.0, 30, 'monthly'),
+        ])->signal;
+        $single = $this->indicator->compute($control, [
+            Series::growing(500.0, -5.0, 30, 'monthly'),
+        ])->signal;
+
+        $this->assertEqualsWithDelta($single, $combined, 1e-6);
+    }
+
+    public function testComparesAgainstAYearAgoNotTheQuarterBefore(): void
+    {
+        // Three-month smoothing must still be a year-over-year comparison, so
+        // steady growth reports its annual rate rather than a quarterly one.
+        $result = $this->indicator->compute(
+            Series::growing(1000.0, 6.0, 30, 'monthly'),
+            [Series::growing(500.0, 6.0, 30, 'monthly')],
+        );
+
+        $this->assertStringContainsString('Control: +6.00%', $result->detail);
     }
 
     public function testReturnsNAWithInsufficientData(): void
     {
-        $control = new TimeSeries(['2024-07-01' => 1000.0]);
-        $exposed = [new TimeSeries(['2024-07-01' => 500.0])];
+        $short = new TimeSeries(['2024-07-01' => 1000.0]);
+        $result = $this->indicator->compute($short, [$short]);
 
-        $result = $this->indicator->compute($control, $exposed);
         $this->assertEquals(0.0, $result->signal);
         $this->assertEquals('N/A', $result->detail);
     }
