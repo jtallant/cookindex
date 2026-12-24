@@ -2,6 +2,8 @@
 
 Implemented 2026-09-22, bundled with the Q3 2026 publish. Supersedes the proposal in `docs/signal-calibration-plan.md`. Follows `docs/yoy-smoothing.md`, which fixed the same class of problem one layer down.
 
+> **Updated 2026-12-24.** The method described here stands. The Q3 2026 numbers it was first judged on do not: the source data was revised after publication and the 45.2 reading turned out to be mostly an artifact of first-release figures. See [What revision did to Q3](#what-revision-did-to-q3-added-2026-12-24). Statements below that depended on those figures are marked.
+
 ## What was wrong
 
 The Q3 2026 data pull moved the composite from 30.4 to 56.6 under the old method. Decomposed:
@@ -88,11 +90,11 @@ Live reading fell from **56.6 to 45.2**. Indicator by indicator:
 
 Old method Q2→Q3: +26.2. New method: +30.0.
 
-The reason is that the fix did what it should. The new scale is quiet in normal conditions, so Q1 and Q2 — genuinely ordinary quarters — dropped to the mid-teens. The current reading is genuinely in the top decile of the index's own history (p92). The distance between "ordinary" and "top decile" is large by construction, and no curve reshaping removes it.
+The reason is that the fix did what it should. The new scale is quiet in normal conditions, so Q1 and Q2 — genuinely ordinary quarters — dropped to the mid-teens. The current reading is genuinely in the top decile of the index's own history (p92) *[true of the September 2026 vintage only — see below]*. The distance between "ordinary" and "top decile" is large by construction, and no curve reshaping removes it.
 
-The jump is driven by one observation: Labor Share's 4-quarter average YoY went from −1.195 (data through Q1 2026) to −2.044 (through Q2 2026), moving it from roughly p24 to p10.6 of everything since 1948. At 30% weight that is most of the move, and it is a real feature of the data.
+The jump is driven by one observation: Labor Share's 4-quarter average YoY went from −1.195 (data through Q1 2026) to −2.044 (through Q2 2026), moving it from roughly p24 to p10.6 of everything since 1948. At 30% weight that is most of the move, and it is a real feature of the data *[as first released. On the December 2026 vintage the same window reads −1.301, about p25, not −2.044]*.
 
-**Revisions hide part of it.** The Q2 2026 publish reported its Labor Share window as `97.017 → 96.184`. That same window on current data reads `97.017 → 95.823` — Q1 2026 was revised down by 0.36 index points after publication. Anyone comparing the two published numbers is comparing different vintages of the same quarter.
+**Revisions hide part of it.** *(This turned out to be the main story, not a footnote.)* The Q2 2026 publish reported its Labor Share window as `97.017 → 96.184`. That same window on current data reads `97.017 → 95.823` — Q1 2026 was revised down by 0.36 index points after publication. Anyone comparing the two published numbers is comparing different vintages of the same quarter.
 
 ## Composite smoothing (available, not the headline)
 
@@ -106,6 +108,47 @@ The jump is driven by one observation: Labor Share's 4-quarter average YoY went 
 | Largest quarterly move | 34.4 | 21.1 |
 
 It is computed and shown in the CLI beside the raw score, but the published headline remains the raw quarterly reading. It does not help the Q2→Q3 transition specifically — publications are six months apart, so both readings in the window already contain the new data — and it costs roughly a quarter of warning time on an index whose purpose is early warning. Promote it to the headline only if the raw score keeps whipsawing on data that later proves noise.
+
+*2026-12-24:* that is what happened to Q3, but smoothing would not have caught it. The smoothed Q3 reading on the September vintage was 41.1 against a raw 45.2, because both quarters in the window were computed from the same unrevised figures. Averaging across quarters protects against a noisy observation, not against a whole vintage being off. The headline stays raw.
+
+## What revision did to Q3 (added 2026-12-24)
+
+Between the Q3 publish (2026-09-24) and the Q4 publish (2026-12-24) the source series were revised:
+
+| Series | Revision |
+|---|---|
+| `W875RX1` real personal income ex-transfers | 2026 months up about 2.4% |
+| `DSPIC96` real disposable income | 2026 months up about 1.5% |
+| `PSAVERT` saving rate | 2026 months up about 1.5 points (July 3.0 → 4.5) |
+| `PRS85006173` labor share | Q1 2026 94.843 → 95.518, Q2 2026 93.446 → 94.126; Q1 2025 97.871 → 96.861, Q2 2025 96.723 → 96.113 |
+| `GDPC1` real GDP | Level up about 0.3–0.6% across 2025–2026 |
+| JOLTS Professional Services, July 2026 | 1,138K → 1,305K |
+
+Scoring exactly the data coverage Q3 had (each series cut at the last observation available in September) on the December vintage:
+
+| Indicator | Published | Same coverage, revised | Metric |
+|---|---|---|---|
+| Labor Share | 0.66 | 0.18 | 4Q-avg YoY −2.044 → −1.301 |
+| Job Openings | 0.41 | 0.00 | Gap +7.16 pp → +4.40 pp |
+| Financial Contagion | 0.00 | 0.00 | — |
+| Sector Employment | 0.37 | 0.38 | Gap +0.54 pp → +0.55 pp |
+| M2 Velocity | 0.00 | 0.00 | — |
+| Ghost GDP | 0.85 | 0.45 | Gap +2.11 pp → +1.25 pp |
+| Consumer Spending | 0.65 | 0.31 | Gap +1.52 pp → +0.97 pp |
+| Median Wage Lag | 0.00 | 0.00 | — |
+| **Composite** | **45.2** | **15.1** | Multiplier 1.09× → none |
+
+Thirty points of the published reading were vintage. Q4 2026 reads 21.2, so like-for-like the index rose about 6 points rather than falling 24.
+
+What this does and does not say about the method:
+
+- **The curves behaved as designed.** No cliff was involved. Four indicators each moved by an amount proportional to how far their inputs were revised, and the inputs were revised a lot. Labor Share's revision was unusually damaging because it raised the recent window and lowered the year-ago window at once, shrinking the YoY from both ends.
+- **The published restatement table above mixes vintages.** Q1 at 14.1 and Q2 at 15.2 are September-vintage restatements. On the December vintage, `Index::compute()` at 2026-06-24 gives 14.9. Those rows on the site are left as shown, with a note.
+- **The breakpoints did not need regenerating.** A dry run of `bin/calibrate.php --refresh` on the revised history moved them only slightly (Labor Share p30 −1.016 → −1.005, Ghost GDP p82 1.198 → 1.164, Job Openings p82 7.174 → 6.946), worth roughly half a point on the current reading. The consts are unchanged and still dated 2026-09-22. Decades of history dilute a two-year revision.
+- **The backtest distribution barely moved.** Raw composite 2001–2026 on the December vintage: median 14.7, p75 26.5, p90 41.5. Today's 21.2 is about p66.
+- **What is not fixed:** nothing in the index knows that the most recent quarters are first-release estimates. The backtest is run on fully revised history, so it understates how noisy a live reading is. A reading is provisional until the next one or two confirm it, and the site now says so. Options if this recurs: score real-time vintages from ALFRED to measure the revision error directly, or down-weight the newest quarter in the Labor Share and income windows.
+
+To reproduce the comparison, the September vintage is whatever `.calibration-cache.json` held before a `--refresh`; FRED's ALFRED archive has the same vintages by date.
 
 ## A validity problem the backtest exposed
 

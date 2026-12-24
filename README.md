@@ -2,6 +2,8 @@
 
 A quarterly economic index tracking whether AI-driven labor displacement is triggering a demand crisis.
 
+**Live site: https://jtallant.github.io/cookindex/**
+
 The index is called **DDI (Deficient Demand Index)**, named after the research paper ["Abundant Intelligence and Deficient Demand"](https://arxiv.org/abs/2603.09209) (Chen, 2026) that it's based on.
 
 ## The Thesis
